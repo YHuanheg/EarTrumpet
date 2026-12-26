@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -691,6 +691,12 @@
   </data>
   <data name="SettingsUseLogarithmicVolume" xml:space="preserve">
     <value>使用对数音量刻度</value>
+  </data>
+  <data name="SettingsLightweightMode" xml:space="preserve">
+    <value>轻量模式</value>
+  </data>
+  <data name="SettingsLightweightModeDescription" xml:space="preserve">
+    <value>在托盘时释放界面内存</value>
   </data>
   <data name="SettingsRememberedDevicesHeader" xml:space="preserve">
     <value>已记录音量的设备（{0}）</value>

@@ -22,7 +22,22 @@ EarTrumpet 常驻内存的大头不是托管堆（空闲时只有约 2.5 MiB）�
 Working Set 为 92.1–93.2 MiB，Private Bytes 为 54.7–55.7 MiB。优化后冷启动空闲为 50.5–51.3 MiB /
 18.9–19.7 MiB。
 
+## 开关：轻量模式（设置 → 通用 → 社区设置）
+
+社区设置页新增复选框 **轻量模式**，说明文字为 **在托盘时释放界面内存**（英文资源：Lightweight mode /
+Release interface memory while in the tray）。配置键 `LightweightMode`，默认开启。
+
+- **开启（默认）**：即本文实测的行为——浮层窗口首次打开才创建；浮层隐藏 30 秒后关闭窗口、GC 并用
+  `EmptyWorkingSet` 修剪工作集。
+- **关闭**：恢复原先的常驻行为——启动时就创建 `FlyoutWindow` 并一直保留，首次打开约 0.47 秒，
+  空闲占用回到约 92 MiB 工作集 / 55 MiB 私有字节。实测（`LightweightMode=false` 冷启动）：
+  WS 92.82 MiB、PB 55.25 MiB、28 线程、808 句柄，首次打开 470 ms。
+- **运行中切换立即生效**：关闭时若浮层已被回收，会在下一次 UI 分发时重建并常驻；开启时若浮层已隐藏，
+  进入 30 秒空闲倒计时后回收并修剪。
+- 设置同时支持常规（注册表 / MSIX）与便携模式（`settings.json`）。
+
 ## 首次打开浮层后的行为（重要）
+
 
 WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，**关闭窗口不会把这部分提交还给系统**。
 因此优化分成两段收益：
@@ -46,11 +61,13 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
 
 用同一脚本从第一条托盘回调消息计时到浮层可见且未被 cloak：
 
-| 场景 | master 基线 | 优化后 |
+| 场景 | master 基线 | 优化后（轻量模式开启，默认） |
 | --- | ---: | ---: |
 | 启动后第一次打开 | 497 ms | 2350 ms |
 | 紧接着第二次打开（窗口已缓存） | 468 ms | 460 ms |
 | 回收并修剪后再次打开 | — | 约 460 ms（运行时已预热，重建很快） |
+
+关闭「轻量模式」后行为与 master 基线一致：启动即常驻浮层，首次打开实测 470 ms；代价是失去冷启动空闲收益。
 
 预算：只有**冷启动后的第一次打开**多花约 1.85 秒（一次性 WPF 初始化 + 窗口实例化）；之后与原来同量级。
 如果无法接受这一次性延迟，可以调小 `FlyoutIdleTimeout` 之外的策略，或恢复启动时预创建（等于放弃冷启动空闲收益）。
@@ -92,7 +109,19 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
 - `EarTrumpet/UI/Themes/ThemeBindingInfo.cs`：去掉每实例事件订阅；新增 `Refresh()` 供 `Brush` 调用。
 - `EarTrumpet/UI/Themes/AcrylicBrush.cs`：`ThemeChanged` 的匿名订阅在窗口关闭时退订并停止计时器（原来无法取消）。
 
+### 4. 轻量模式设置项
+
+- `EarTrumpet/AppSettings.cs`：新增 `LightweightMode`（默认 `true`，键 `LightweightMode`）与 `LightweightModeChanged` 事件。
+- `EarTrumpet/UI/ViewModels/EarTrumpetCommunitySettingsPageViewModel.cs`：暴露可双向绑定的 `LightweightMode`。
+- `EarTrumpet/UI/Views/SettingsWindow.xaml`：社区设置页加入「轻量模式」复选框与说明文字。
+- `EarTrumpet/Properties/Resources.resx`、`Resources.zh-CN.resx`、`Resources.Designer.cs`：新增
+  `SettingsLightweightMode`（Lightweight mode / 轻量模式）与 `SettingsLightweightModeDescription`
+  （Release interface memory while in the tray. / 在托盘时释放界面内存）；其余语言回落中性英文资源。
+- `EarTrumpet/App.xaml.cs`：轻量模式关闭时在启动阶段 `EnsureFlyoutWindow()` 预创建并常驻；开启时保持按需创建，
+  空闲回收仅在开启时进行；运行中切换通过 `OnLightweightModeChanged` 立即处理。
+
 ## 验证记录
+
 
 - 构建：`cmd /c build-release.bat` 成功（MSBuild x86 Release，含 32 个语言卫星归集）。
 - 内存：`.workbuddy/measure-eartrumpet-memory.ps1`（CLR/.NET 计数器 + 进程计数）与
@@ -105,8 +134,19 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
     `HwndSource` 计数归零（8 → 0），托管对象从约 9.7 万降到约 4.1 万（冷启动约 0.84 万）；仍有部分 WPF
     模板/类型缓存对象留存，托管存活堆比冷启动多约 1 MiB，与提交内存仍保留的事实一致；
   - 托盘右键菜单 → 「设置」通过 UI Automation 调用后，标题为「设置」的窗口出现，进程存活，无异常退出。
+- 轻量模式开关（UI Automation + 真实鼠标点击 + 临时便携配置）：
+  - 默认启动：`LightweightMode` 未写入时按开启处理，空闲 WS 约 51 MiB、无浮层窗口；
+  - 设置 → 通用 → 社区设置：找到复选框「轻量模式」、状态 On，说明文字「在托盘时释放界面内存」存在；
+  - 取消勾选：`settings.json` 写入 `LightweightMode=false`，进程立即创建并常驻浮层窗口（进程存活，
+    打开着的设置窗口也在内存里，此时 WS 约 107 MiB / PB 约 65 MiB）；
+  - 重新勾选：`settings.json` 写入 `LightweightMode=true`，约 30 秒后浮层窗口消失，WS 回落到约 6.8 MiB，
+    进程仍存活；
+  - 以 `LightweightMode=false` 冷启动：起始即存在隐藏的浮层窗口，空闲 WS 92.82 MiB / PB 55.25 MiB / 28 线程，
+    首次打开 470 ms（原常驻行为）。
+  - 本地化：`verify-localization.ps1 -AppDirectory Build\Release -RequireRelocated` 通过（32/32 语言，32 种与英文不同）。
 - 未能自动化、建议发布前人工过一遍的项目：蓝牙设备真实重连时的 OSD、实际键盘热键触发（代码路径同为
   `OpenFlyout(InputType.Keyboard)`）、反复切换系统深浅色主题后的主题刷新效果。
+
 
 ## 复测方法
 

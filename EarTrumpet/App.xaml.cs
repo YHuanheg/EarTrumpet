@@ -117,33 +117,66 @@ namespace EarTrumpet
             Exit += (_, __) => _trayIcon.IsVisible = false;
             CollectionViewModel.TrayPropertyChanged += () => _trayIcon.SetTooltip(CollectionViewModel.GetTrayToolTip());
 
-            // The flyout window is built on the first open (see OpenFlyout). Keeping its visual tree,
-            // window handle and acrylic surface out of the idle process is worth more than the one-off
-            // setup cost paid when the user actually asks for it.
+            // 轻量模式（默认开启）下，浮层窗口在首次打开时才创建（见 OpenFlyout）；
+            // 关闭时沿用原先的常驻窗口，启动后第一次打开没有额外延迟。
             _flyoutViewModel = new FlyoutViewModel(CollectionViewModel, () => _trayIcon.SetFocus(), Settings);
             _flyoutViewModel.StateChanged += OnFlyoutStateChanged;
             _flyoutIdleTimer = new DispatcherTimer { Interval = FlyoutIdleTimeout };
             _flyoutIdleTimer.Tick += OnFlyoutIdleTimerTick;
+            Settings.LightweightModeChanged += OnLightweightModeChanged;
+
+            if (!Settings.LightweightMode)
+            {
+                EnsureFlyoutWindow();
+            }
         }
 
-        private void OpenFlyout(InputType inputType)
+        private void EnsureFlyoutWindow()
         {
-            _flyoutIdleTimer.Stop();
-
             if (FlyoutWindow == null)
             {
                 // Show/Hide pumps messages, so this used to be done last during startup.
                 FlyoutWindow = new FlyoutWindow(_flyoutViewModel);
                 FlyoutWindow.Initialize();
             }
+        }
 
+        private void OpenFlyout(InputType inputType)
+        {
+            _flyoutIdleTimer.Stop();
+            EnsureFlyoutWindow();
             _flyoutViewModel.OpenFlyout(inputType);
+        }
+
+        private void OnLightweightModeChanged(object sender, bool enabled)
+        {
+            if (!enabled)
+            {
+                // 关闭轻量模式：不再回收，并把浮层重新常驻。这个回调可能来自设置复选框的绑定更新，
+                // 延后到下一次分发再创建窗口更稳妥。
+                _flyoutIdleTimer.Stop();
+                Dispatcher.BeginInvoke((Action)(() =>
+                {
+                    if (!Settings.LightweightMode)
+                    {
+                        EnsureFlyoutWindow();
+                    }
+                }));
+                return;
+            }
+
+            // 开启轻量模式：如果浮层已经常驻且处于隐藏状态，排进空闲队列，30 秒后释放。
+            if (FlyoutWindow != null && _flyoutViewModel.State == FlyoutViewState.Hidden)
+            {
+                _flyoutIdleTimer.Stop();
+                _flyoutIdleTimer.Start();
+            }
         }
 
         private void OnFlyoutStateChanged(object sender, object e)
         {
             // Start the countdown once the flyout is fully closed; any other state cancels it.
-            if (_flyoutViewModel.State == FlyoutViewState.Hidden)
+            if (Settings.LightweightMode && _flyoutViewModel.State == FlyoutViewState.Hidden)
             {
                 _flyoutIdleTimer.Stop();
                 _flyoutIdleTimer.Start();
@@ -157,7 +190,7 @@ namespace EarTrumpet
         private void OnFlyoutIdleTimerTick(object sender, EventArgs e)
         {
             _flyoutIdleTimer.Stop();
-            if (FlyoutWindow == null || _flyoutViewModel.State != FlyoutViewState.Hidden)
+            if (!Settings.LightweightMode || FlyoutWindow == null || _flyoutViewModel.State != FlyoutViewState.Hidden)
             {
                 return;
             }

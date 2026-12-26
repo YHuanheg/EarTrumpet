@@ -1,4 +1,4 @@
-﻿using EarTrumpet.DataModel.Storage;
+using EarTrumpet.DataModel.Storage;
 using EarTrumpet.Interop.Helpers;
 using System;
 using System.Diagnostics;
@@ -10,6 +10,7 @@ namespace EarTrumpet
     public class AppSettings
     {
         public event EventHandler<bool> UseLegacyIconChanged;
+        public event EventHandler<bool> LightweightModeChanged;
         public event Action FlyoutHotkeyTyped;
         public event Action MixerHotkeyTyped;
         public event Action SettingsHotkeyTyped;
@@ -162,6 +163,21 @@ namespace EarTrumpet
         {
             get => _settings.Get("RememberBluetoothVolume", true);
             set => _settings.Set("RememberBluetoothVolume", value);
+        }
+
+        /// <summary>
+        /// Lightweight mode (on by default): the flyout window is created on first use and its
+        /// interface memory is released after it has been hidden in the tray for a while. Turning
+        /// it off keeps the flyout resident like earlier builds, at the cost of idle memory.
+        /// </summary>
+        public bool LightweightMode
+        {
+            get => _settings.Get("LightweightMode", true);
+            set
+            {
+                _settings.Set("LightweightMode", value);
+                LightweightModeChanged?.Invoke(null, value);
+            }
         }
 
         public WINDOWPLACEMENT? FullMixerWindowPlacement
