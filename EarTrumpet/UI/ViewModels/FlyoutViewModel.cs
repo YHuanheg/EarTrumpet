@@ -1,4 +1,4 @@
-﻿using EarTrumpet.UI.Helpers;
+using EarTrumpet.UI.Helpers;
 using EarTrumpet.Interop.Helpers;
 using System;
 using System.Collections.ObjectModel;
@@ -22,6 +22,7 @@ namespace EarTrumpet.UI.ViewModels
         public bool CanExpand => _mainViewModel.AllDevices.Count > 1;
         public string DeviceNameText => Devices.Count > 0 ? Devices[0].DisplayName : null;
         public FlyoutViewState State { get; private set; }
+        public bool IsDisposing { get; set; }
         public ObservableCollection<DeviceViewModel> Devices { get; private set; }
         public ICommand ExpandCollapse { get; private set; }
         public InputType LastInput { get; private set; }
@@ -403,6 +404,12 @@ namespace EarTrumpet.UI.ViewModels
 
         public void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            if (IsDisposing)
+            {
+                // App is reclaiming the hidden window after a period of inactivity.
+                return;
+            }
+
             e.Cancel = true;
             BeginClose(InputType.Keyboard);
         }

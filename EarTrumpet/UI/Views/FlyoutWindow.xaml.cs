@@ -1,4 +1,4 @@
-﻿using EarTrumpet.Extensions;
+using EarTrumpet.Extensions;
 using EarTrumpet.Interop;
 using EarTrumpet.Interop.Helpers;
 using EarTrumpet.UI.Helpers;
@@ -26,7 +26,7 @@ namespace EarTrumpet.UI.Views
                 this.Cloak();
                 this.EnableRoundedCornersIfApplicable();
             };
-            Themes.Manager.Current.ThemeChanged += () => EnableAcrylicIfApplicable(WindowsTaskbar.Current);
+            Themes.Manager.Current.ThemeChanged += OnThemeChanged;
         }
 
         public void Initialize()
@@ -36,7 +36,34 @@ namespace EarTrumpet.UI.Views
             // Prevent showing up in Alt+Tab.
             this.ApplyExtendedWindowStyle(User32.WS_EX_TOOLWINDOW);
 
-            _viewModel.ChangeState(FlyoutViewState.Hidden);
+            // When the window is rebuilt after an idle reclaim the view model is already Hidden.
+            if (_viewModel.State != FlyoutViewState.Hidden)
+            {
+                _viewModel.ChangeState(FlyoutViewState.Hidden);
+            }
+        }
+
+        private void OnThemeChanged() => EnableAcrylicIfApplicable(WindowsTaskbar.Current);
+
+        /// <summary>
+        /// Closes the window for real so the idle process can release its visual tree and native
+        /// rendering resources. The next open creates a fresh window on the same view model.
+        /// </summary>
+        public void DisposeForIdle()
+        {
+            _viewModel.StateChanged -= OnStateChanged;
+            _viewModel.WindowSizeInvalidated -= OnWindowsSizeInvalidated;
+            Themes.Manager.Current.ThemeChanged -= OnThemeChanged;
+
+            _viewModel.IsDisposing = true;
+            try
+            {
+                Close();
+            }
+            finally
+            {
+                _viewModel.IsDisposing = false;
+            }
         }
 
         private void OnStateChanged(object sender, object e)

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Reflection;
 using System.Windows;
 
@@ -47,7 +47,6 @@ namespace EarTrumpet.UI.Themes
             _isAttached = false;
             _element = null;
             _initialValue = default(T);
-            Manager.Current.ThemeChanged -= ThemeChanged;
         }
 
         private void Element_Loaded(object sender, RoutedEventArgs e)
@@ -79,12 +78,17 @@ namespace EarTrumpet.UI.Themes
                 _isAttached = true;
                 _initialValue = (T)ReadPropertyValue(element);
                 WritePropertyValue(element, _applyCallback.Invoke(element, _value));
-                Manager.Current.ThemeChanged += ThemeChanged;
             }
         }
 
-        private void ThemeChanged()
+        // Called by Brush for every live binding when the system theme changes.
+        public void Refresh()
         {
+            if (!_isAttached)
+            {
+                return;
+            }
+
             if ((_element != null) && _element.TryGetTarget(out var element))
             {
                 WritePropertyValue(element, _applyCallback.Invoke(element, _value));

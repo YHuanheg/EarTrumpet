@@ -1,4 +1,4 @@
-﻿namespace EarTrumpet.UI.ViewModels
+namespace EarTrumpet.UI.ViewModels
 {
     public class EarTrumpetCommunitySettingsPageViewModel : SettingsPageViewModel
     {
@@ -7,6 +7,19 @@
         {
             get => _settings.UseLogarithmicVolume;
             set => _settings.UseLogarithmicVolume = value;
+        }
+
+        public bool LightweightMode
+        {
+            get => _settings.LightweightMode;
+            set
+            {
+                if (_settings.LightweightMode != value)
+                {
+                    _settings.LightweightMode = value;
+                    RaisePropertyChanged(nameof(LightweightMode));
+                }
+            }
         }
         
         public EarTrumpetCommunitySettingsPageViewModel(AppSettings settings) : base(null)

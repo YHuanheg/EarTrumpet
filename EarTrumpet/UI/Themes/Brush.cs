@@ -1,33 +1,81 @@
-﻿using System.Collections.Generic;
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Windows;
 
 namespace EarTrumpet.UI.Themes
 {
     public static class Brush
     {
-        private static readonly Dictionary<string, Dictionary<DependencyObject, ThemeBindingInfo<System.Windows.Media.Brush>>> _bindingInfo = 
-            new Dictionary<string, Dictionary<DependencyObject, ThemeBindingInfo<System.Windows.Media.Brush>>>();
+        // Weak keys: a window's visual tree must stay collectible after the window closes.
+        // A strong Dictionary<DependencyObject, ...> here kept every themed element alive for
+        // the whole process lifetime (and each window creates new elements every time it opens).
+        private static readonly Dictionary<string, ConditionalWeakTable<DependencyObject, ThemeBindingInfo<System.Windows.Media.Brush>>> _bindingInfo =
+            new Dictionary<string, ConditionalWeakTable<DependencyObject, ThemeBindingInfo<System.Windows.Media.Brush>>>();
+        private static bool _themeChangeSubscribed;
+
+        // .NET Framework's ConditionalWeakTable cannot be enumerated, so the refresh pass needs
+        // its own weak list. Entries are removed lazily as the GC collects their elements.
+        private static readonly List<WeakReference<ThemeBindingInfo<System.Windows.Media.Brush>>> _themeBindings =
+            new List<WeakReference<ThemeBindingInfo<System.Windows.Media.Brush>>>();
+        private static int _addsSincePrune;
 
         private static void ImplementPropertyChanged(string propertyName, DependencyObject dependencyObject, object newValue)
         {
             var value = (string)newValue;
 
-            if (!_bindingInfo.ContainsKey(propertyName))
+            if (!_bindingInfo.TryGetValue(propertyName, out var bindings))
             {
-                _bindingInfo[propertyName] = new Dictionary<DependencyObject, ThemeBindingInfo<System.Windows.Media.Brush>>();
+                bindings = new ConditionalWeakTable<DependencyObject, ThemeBindingInfo<System.Windows.Media.Brush>>();
+                _bindingInfo[propertyName] = bindings;
             }
 
-            var outgoing = _bindingInfo[propertyName].ContainsKey(dependencyObject) ? _bindingInfo[propertyName][dependencyObject] : null;
-            if (outgoing != null)
+            if (bindings.TryGetValue(dependencyObject, out var outgoing))
             {
-                _bindingInfo[propertyName][dependencyObject] = null;
+                bindings.Remove(dependencyObject);
                 outgoing.Leaving();
             }
 
             if (!string.IsNullOrWhiteSpace(value))
             {
-                _bindingInfo[propertyName][dependencyObject] = new ThemeBindingInfo<System.Windows.Media.Brush>(dependencyObject, value, propertyName, BrushValueParser.Parse);
+                var binding = new ThemeBindingInfo<System.Windows.Media.Brush>(dependencyObject, value, propertyName, BrushValueParser.Parse);
+                bindings.Add(dependencyObject, binding);
+                _themeBindings.Add(new WeakReference<ThemeBindingInfo<System.Windows.Media.Brush>>(binding));
+
+                // One application-lifetime subscription refreshes every live binding. Per-element
+                // lambdas/events used to root ThemeBindingInfo instances even after their element died.
+                if (!_themeChangeSubscribed)
+                {
+                    Manager.Current.ThemeChanged += RefreshThemeBindings;
+                    _themeChangeSubscribed = true;
+                }
+
+                if (++_addsSincePrune >= 128)
+                {
+                    _addsSincePrune = 0;
+                    PruneDeadThemeBindings();
+                }
             }
+        }
+
+        private static void RefreshThemeBindings()
+        {
+            for (var i = _themeBindings.Count - 1; i >= 0; i--)
+            {
+                if (_themeBindings[i].TryGetTarget(out var binding))
+                {
+                    binding.Refresh();
+                }
+                else
+                {
+                    _themeBindings.RemoveAt(i);
+                }
+            }
+        }
+
+        private static void PruneDeadThemeBindings()
+        {
+            _themeBindings.RemoveAll(reference => !reference.TryGetTarget(out var ignored));
         }
 
         public static string GetForeground(DependencyObject obj) => (string)obj.GetValue(ForegroundProperty);

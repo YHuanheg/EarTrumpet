@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- 
     Microsoft ResX Schema 
@@ -664,6 +664,12 @@ Open [https://eartrumpet.app/jmp/fixfonts] now?</value>
   </data>
   <data name="SettingsUseLogarithmicVolume" xml:space="preserve">
     <value>Use logarithmic volume scale</value>
+  </data>
+  <data name="SettingsLightweightMode" xml:space="preserve">
+    <value>Lightweight mode</value>
+  </data>
+  <data name="SettingsLightweightModeDescription" xml:space="preserve">
+    <value>Release interface memory while in the tray.</value>
   </data>
   <data name="StartupSettingsPageText" xml:space="preserve">
     <value>Startup</value>

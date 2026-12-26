@@ -13,6 +13,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Input;
@@ -44,11 +45,24 @@ namespace EarTrumpet
         private BluetoothVolumeMemory _bluetoothVolumeMemory;
         private VolumeOsdWindow _volumeOsd;
 
+        // How long the hidden flyout stays cached before its window is released. A one-second
+        // grace period keeps an immediate click from rebuilding the window, while the memory is
+        // still handed back almost as soon as the flyout returns to the tray.
+        private static readonly TimeSpan FlyoutIdleTimeout = TimeSpan.FromSeconds(1);
+        private DispatcherTimer _flyoutIdleTimer;
+
+        [DllImport("psapi.dll")]
+        private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
         public static AppSettings Settings { get; private set; }
 
         private void OnAppStartup(object sender, StartupEventArgs e)
         {
             RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+            // The flyout window is closed and rebuilt when it goes idle. WPF's default
+            // OnLastWindowClose would treat that as a request to exit the whole tray app, so
+            // lifetime is tied to the explicit Shutdown() in the tray menu instead.
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
             if (TryRunVolumeOsdPreview(e.Args))
             {
@@ -95,27 +109,118 @@ namespace EarTrumpet
             // Watches Bluetooth endpoints so their volume survives a disconnect/reconnect.
             _bluetoothVolumeMemory = new BluetoothVolumeMemory(deviceManager, Settings);
 
-            // Show the volume overlay when a device comes back and gets its level restored, so
-            // the user can see which level it landed on.
-            _volumeOsd = new VolumeOsdWindow();
+            // The volume overlay is created on the first restore. Most launches never show it, and
+            // a WPF window is a comparatively heavy object to keep resident for an event that may
+            // not happen during the whole session.
             _bluetoothVolumeMemory.VolumeRestored += OnVolumeRestored;
 
             _trayIcon = new ShellNotifyIcon(new TaskbarIconSource(CollectionViewModel, Settings));
             Exit += (_, __) => _trayIcon.IsVisible = false;
             CollectionViewModel.TrayPropertyChanged += () => _trayIcon.SetTooltip(CollectionViewModel.GetTrayToolTip());
 
+            // 轻量模式（默认开启）下，浮层窗口在首次打开时才创建（见 OpenFlyout）；
+            // 关闭时沿用原先的常驻窗口，启动后第一次打开没有额外延迟。
             _flyoutViewModel = new FlyoutViewModel(CollectionViewModel, () => _trayIcon.SetFocus(), Settings);
-            FlyoutWindow = new FlyoutWindow(_flyoutViewModel);
-            // Initialize the FlyoutWindow last because its Show/Hide cycle will pump messages, causing UI frames
-            // to be executed, breaking the assumption that startup is complete.
-            FlyoutWindow.Initialize();
+            _flyoutViewModel.StateChanged += OnFlyoutStateChanged;
+            _flyoutIdleTimer = new DispatcherTimer { Interval = FlyoutIdleTimeout };
+            _flyoutIdleTimer.Tick += OnFlyoutIdleTimerTick;
+            Settings.LightweightModeChanged += OnLightweightModeChanged;
+
+            if (!Settings.LightweightMode)
+            {
+                EnsureFlyoutWindow();
+            }
+        }
+
+        private void EnsureFlyoutWindow()
+        {
+            if (FlyoutWindow == null)
+            {
+                // Show/Hide pumps messages, so this used to be done last during startup.
+                FlyoutWindow = new FlyoutWindow(_flyoutViewModel);
+                FlyoutWindow.Initialize();
+            }
+        }
+
+        private void OpenFlyout(InputType inputType)
+        {
+            _flyoutIdleTimer.Stop();
+            EnsureFlyoutWindow();
+            _flyoutViewModel.OpenFlyout(inputType);
+        }
+
+        private void OnLightweightModeChanged(object sender, bool enabled)
+        {
+            if (!enabled)
+            {
+                // 关闭轻量模式：不再回收，并把浮层重新常驻。这个回调可能来自设置复选框的绑定更新，
+                // 延后到下一次分发再创建窗口更稳妥。
+                _flyoutIdleTimer.Stop();
+                Dispatcher.BeginInvoke((Action)(() =>
+                {
+                    if (!Settings.LightweightMode)
+                    {
+                        EnsureFlyoutWindow();
+                    }
+                }));
+                return;
+            }
+
+            // 开启轻量模式：如果浮层已经常驻且处于隐藏状态，排进空闲队列，空闲超时后释放。
+            if (FlyoutWindow != null && _flyoutViewModel.State == FlyoutViewState.Hidden)
+            {
+                _flyoutIdleTimer.Stop();
+                _flyoutIdleTimer.Start();
+            }
+        }
+
+        private void OnFlyoutStateChanged(object sender, object e)
+        {
+            // Start the countdown once the flyout is fully closed; any other state cancels it.
+            if (Settings.LightweightMode && _flyoutViewModel.State == FlyoutViewState.Hidden)
+            {
+                _flyoutIdleTimer.Stop();
+                _flyoutIdleTimer.Start();
+            }
+            else
+            {
+                _flyoutIdleTimer.Stop();
+            }
+        }
+
+        private void OnFlyoutIdleTimerTick(object sender, EventArgs e)
+        {
+            _flyoutIdleTimer.Stop();
+            if (!Settings.LightweightMode || FlyoutWindow == null || _flyoutViewModel.State != FlyoutViewState.Hidden)
+            {
+                return;
+            }
+
+            FlyoutWindow.DisposeForIdle();
+            FlyoutWindow = null;
+
+            // Collect now: the WPF window owns native rendering resources behind finalizable
+            // wrappers, and waiting for a natural GC would keep the memory attributed for longer.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            // Hand the now-unused pages back to the OS rather than keeping them resident for an
+            // idle tray icon. They fault back in on demand the next time the flyout opens.
+            EmptyWorkingSet(Process.GetCurrentProcess().Handle);
         }
 
         private void OnVolumeRestored(object sender, VolumeRestoredEventArgs e)
         {
             // Raised from wherever the audio manager reports device changes; the overlay is UI.
-            _volumeOsd.Dispatcher.BeginInvoke(
-                (Action)(() => _volumeOsd.ShowVolume(e.Volume, e.IsMuted)));
+            Dispatcher.BeginInvoke((Action)(() =>
+            {
+                if (_volumeOsd == null)
+                {
+                    _volumeOsd = new VolumeOsdWindow();
+                }
+                _volumeOsd.ShowVolume(e.Volume, e.IsMuted);
+            }));
         }
 
         /// <summary>
@@ -201,14 +306,14 @@ namespace EarTrumpet
             _mixerWindow = new WindowHolder(CreateMixerExperience);
             _settingsWindow = new WindowHolder(CreateSettingsExperience);
 
-            Settings.FlyoutHotkeyTyped += () => _flyoutViewModel.OpenFlyout(InputType.Keyboard);
+            Settings.FlyoutHotkeyTyped += () => OpenFlyout(InputType.Keyboard);
             Settings.MixerHotkeyTyped += () => _mixerWindow.OpenOrClose();
             Settings.SettingsHotkeyTyped += () => _settingsWindow.OpenOrBringToFront();
             Settings.AbsoluteVolumeUpHotkeyTyped += AbsoluteVolumeIncrement;
             Settings.AbsoluteVolumeDownHotkeyTyped += AbsoluteVolumeDecrement;
             Settings.RegisterHotkeys();
 
-            _trayIcon.PrimaryInvoke += (_, type) => _flyoutViewModel.OpenFlyout(type);
+            _trayIcon.PrimaryInvoke += (_, type) => OpenFlyout(type);
             _trayIcon.SecondaryInvoke += (_, args) => _trayIcon.ShowContextMenu(GetTrayContextMenuItems(), args.Point);
             _trayIcon.TertiaryInvoke += (_, __) => CollectionViewModel.Default?.ToggleMute.Execute(null);
             _trayIcon.Scrolled += trayIconScrolled;
@@ -220,7 +325,9 @@ namespace EarTrumpet
 
         private void trayIconScrolled(object _, int wheelDelta)
         {
-            if (Settings.UseScrollWheelInTray && (!Settings.UseGlobalMouseWheelHook || _flyoutViewModel.State == FlyoutViewState.Hidden))
+            // NotLoaded means the flyout has not been built yet, which is as closed as it gets.
+            var flyoutIsClosed = _flyoutViewModel.State == FlyoutViewState.Hidden || _flyoutViewModel.State == FlyoutViewState.NotLoaded;
+            if (Settings.UseScrollWheelInTray && (!Settings.UseGlobalMouseWheelHook || flyoutIsClosed))
             {
                 var hWndTray = WindowsTaskbar.GetTrayToolbarWindowHwnd();
                 var hWndTooltip = User32.SendMessage(hWndTray, User32.TB_GETTOOLTIPS, IntPtr.Zero, IntPtr.Zero);

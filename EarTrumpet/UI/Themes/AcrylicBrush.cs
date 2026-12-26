@@ -1,4 +1,4 @@
-﻿using EarTrumpet.Extensions;
+using EarTrumpet.Extensions;
 using EarTrumpet.Interop.Helpers;
 using System;
 using System.Windows;
@@ -24,7 +24,20 @@ namespace EarTrumpet.UI.Themes
             var window = (Window)dependencyObject;
             var suppressAryclicTimer = new DispatcherTimer();
 
-            window.Closed += (_, __) => window = null;
+            Action themeChanged = () =>
+            {
+                if (window != null)
+                {
+                    ApplyAcrylicToWindow(window, (string)e.NewValue);
+                }
+            };
+
+            window.Closed += (_, __) =>
+            {
+                window = null;
+                Manager.Current.ThemeChanged -= themeChanged;
+                suppressAryclicTimer.Stop();
+            };
             window.SourceInitialized += (_, __) => ApplyAcrylicToWindow(window, (string)e.NewValue);
             window.LocationChanged += (_, __) => SuppressAryclic(window, suppressAryclicTimer);
             window.SizeChanged += (_, __) => SuppressAryclic(window, suppressAryclicTimer);
@@ -40,13 +53,7 @@ namespace EarTrumpet.UI.Themes
                 }
             };
 
-            Manager.Current.ThemeChanged += () =>
-            {
-                if (window != null)
-                {
-                    ApplyAcrylicToWindow(window, (string)e.NewValue);
-                }
-            };
+            Manager.Current.ThemeChanged += themeChanged;
         }
 
         private static void SuppressAryclic(Window window, DispatcherTimer timer)
