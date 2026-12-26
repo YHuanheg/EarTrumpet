@@ -7,15 +7,16 @@ EarTrumpet -> D:\Work\Agent\windows\Github\clone\EarTrumpet\Build\Release\EarTru
 [OK] Build finished.
 ```
 
-产物核查（用脚本读 PE 头与目录结构，非目测）：
+产物核查（用脚本读 PE 头与目录结构，非目测）。左列是 **2026-09-30 首次编译成功**时的快照，
+右列是 **2026-10-01（2.3.0.147）** 的实测值 —— 两处差别是后来才有的：Bugsnag 被移除、语言目录被归集：
 
-| 项目 | 结果 |
-|---|---|
-| 主程序 | `Build\Release\EarTrumpet.exe`，1315 KB，PE Subsystem = 2（GUI，不弹控制台） |
-| 版本号 | FileVersion `2.3.0.0`，Informational `2.3.0-ci.136+Branch.master.Sha.6e2e084f…`（GitVersionTask 从 git 历史算出） |
-| 依赖 dll | `Bugsnag.dll`、`Newtonsoft.Json.dll`、`XamlAnimatedGif.dll`、`EarTrumpet.exe.config` 都已复制到输出目录 |
-| 语言附属程序集 | **32 个**（`Build\Release\<语言>\EarTrumpet.resources.dll`），含 `zh-CN` 18 KB、`zh-TW` 17 KB |
-| 输出总计 | 44 个文件 / 32 个子目录 / 11.6 MB |
+| 项目 | 首次成功（2.3.0.136） | 现在（2.3.0.147） |
+|---|---|---|
+| 主程序 | `Build\Release\EarTrumpet.exe`，1315 KB，PE Subsystem = 2（GUI，不弹控制台） | `EarTrumpet.exe`，1343.5 KB，同样是 GUI 子系统 |
+| 版本号 | FileVersion `2.3.0.0`，Informational `2.3.0-ci.136+Branch.master.Sha.6e2e084f…`（GitVersionTask 从 git 历史算出） | FileVersion 仍是 `2.3.0.0`（这是设计如此，见「版本号」一节），提交数在 ProductVersion `2.3.0-ci.147+Branch.master.Sha.4a382332…` |
+| 依赖 dll | `Bugsnag.dll`、`Newtonsoft.Json.dll`、`XamlAnimatedGif.dll`、`EarTrumpet.exe.config` | **`Bugsnag.dll` 已不在**（上报链路整条移除）。只剩 `Newtonsoft.Json.dll`、`XamlAnimatedGif.dll`、`EarTrumpet.exe.config`、`Windows.winmd` 与两个 `.pdb` |
+| 语言附属程序集 | **32 个**，直接摊在 `Build\Release\<语言>\` | **32 个**，已归集进 `Build\Release\Language\<语言>\` |
+| 输出总计 | 44 个文件 / 32 个子目录 / 11.6 MB | 顶层 **8 个文件 + 1 个子目录**（`Language\`，内含 32 个语言） |
 
 构建时会出现一条 warning，属正常现象：
 
@@ -111,9 +112,14 @@ ${EndIf}
 ```
 
 宏定义在 `installer\check-file-in-use.nsh`,内部是
-`CreateFileW(path, GENERIC_READ, dwShareMode=0, …, OPEN_EXISTING, …)`:
-`OPEN_EXISTING` 保证既不创建也不截断文件;`dwShareMode=0` 与正在运行的映像
-(以 `FILE_SHARE_READ|FILE_SHARE_DELETE` 打开)冲突,必然失败 → 判定占用。
+`CreateFileW(path, **GENERIC_WRITE**, dwShareMode=0, …, OPEN_EXISTING, …)`:
+`OPEN_EXISTING` 保证既不创建也不截断文件;关键是必须按**写入**去要权限 ——
+正在运行的映像以 `FILE_SHARE_READ|FILE_SHARE_DELETE` 打开,它的**读**本来就是共享的,
+用只读方式去撞根本撞不上。打不开之后再查同名进程在不在跑,以区分「被占用」与「没权限」
+(完整语义见下面「安装/卸载时程序正在运行」)。
+
+> ⚠️ **这一节最初写的是 `GENERIC_READ + share=0`,那是错的。** 实测对正在运行的 exe 也能打开成功,
+> 于是恒返回 `FREE`,**占用检测从写出来那天起就没生效过**。根因与修法在后面的「血案」里。
 
 顺带把卸载器的检测也换掉了:原来用 `Rename` 试探,**但 Windows 允许重命名正在运行的 exe**
 (映像以 `FILE_SHARE_DELETE` 打开),那个判断会漏报,导致卸载后残留删不掉的主程序。
@@ -136,8 +142,8 @@ ${EndIf}
 * **被脚本/自动化拉起**(例如 `subprocess` 直接 `CreateProcess`):没有交互可点,360 直接拒绝,
   `CreateProcess` 返回 `WinError 5(拒绝访问)`,随后**把文件隔离掉**。本机因此无法自动化跑安装冒烟测试。
 
-**结论**:安装时若 360 弹窗,选**允许**即可。想让验证更顺,可把
-`Build\Package\EarTrumpet-2.3.0.136-setup.exe` 加进 360 的信任区(自行决定)。
+**结论**:安装时若 360 弹窗,选**允许**即可。想让验证更顺,可把当前的
+`Build\Package\EarTrumpet-<版本>-setup.exe` 加进 360 的信任区(自行决定)。
 
 ### 改配图 / 重新生成
 
@@ -147,7 +153,11 @@ python installer\make-art.py     # 只依赖标准库,不需要 Pillow
 
 脚本把原图的「墨量」定义为 `1 - luminance`(再乘 alpha),所以纯黑 logo 能被重新着成任意颜色、也不会留下白底方框;它会先算墨迹包围盒(原图 768×768 里主体只占 2.02:1 的一条)再等比缩放,避免变形。**尺寸不能改**:MUI 要求页眉严格 150×57、欢迎图严格 164×314,否则会被 `FitControl` 拉伸。
 
-### 三种包的完整校验记录(2026-09-30 复跑)
+### 三种包的完整校验记录(2026-09-30 复跑,2.3.0.136 时代)
+
+> 这是**历史快照**,数字属于 2.3.0.136。当前版本是 2.3.0.147(见 `Build\Package\`),
+> 下面这些数字不必再去对齐;要看的是**校验方法**,以及第二条表下面那个说明 —— 它解释了
+> 为什么一个"验证过"的检测仍然可能从来没生效过。
 
 `build-release.bat` → `make-package.ps1` 端到端跑通,退出码 0,无 warning / error。产物内容用脚本反查(非目测):
 
@@ -172,6 +182,12 @@ python installer\make-art.py     # 只依赖标准库,不需要 Pillow
 > 抽成独立文件后本机已无法再执行新编译的安装包(见上面 360 的说明),所以改用
 > `makensis /PPO` 导出**完全展开后**的脚本来核对:宏在两处都正确展开、`CreateFileW` 参数一致、
 > 且检测语句在 `SetOutPath` **之前**。
+>
+> ⚠️ **但这三次验证并没有抓出真正的 bug —— 因为第三条的替身条件选错了。** 用"另一个进程以
+> `dwShareMode=0` 独占持有"来代表"EarTrumpet 正在运行",两者对 `CreateFileW` 的意义完全不同:
+> 前者连读都独占,后者只是共享读。**真正的场景(程序自己在跑)从没被测过**,所以恒返回 `FREE`
+> 这件事一直没人发现。教训:替身必须与被替代者有相同的失败语义,否则测试只是在确认自己的假设。
+> 完整根因与修法见后面「安装/卸载时程序正在运行」的血案。
 
 
 ### 安装 MSIX 的三步(只需做一次)
@@ -265,11 +281,14 @@ EarTrumpet 有 3 种安装形态,设置落点**并不一样** —— 之前没�
 {
   "version": 1,
   "values": {
-    "IsTelemetryEnabled": "<?xml version=\"1.0\" encoding=\"utf-16\"?><boolean>false</boolean>",
+    "RememberBluetoothVolume": "<?xml version=\"1.0\" encoding=\"utf-16\"?><boolean>true</boolean>",
     "BluetoothVolumeMemory.{189d56d7-...}": "<?xml version=\"1.0\" encoding=\"utf-16\"?><int>70</int>"
   }
 }
 ```
+
+（这两个键都是真实存在的：`RememberBluetoothVolume` 来自 `AppSettings.cs:163`，是开关；
+`BluetoothVolumeMemory.{端点 GUID}` 是蓝牙音量记忆的记录，键的来历见 README 的差异表。）
 
 值是**与注册表完全相同的字符串**(非字符串走 `Serializer` 的 XML 包装)。这样两个后端行为一致、搬家是无损直拷;代价是值本身不好手改 —— 有意为之,正确性优先于好看。
 `version` 是格式代次;顶层直接是键值对的旧式文件也照读。
@@ -487,11 +506,15 @@ D:\Work\Agent\windows\Github\clone\EarTrumpet\build-release.bat
 > 并且都会注册托盘图标与全局热键。两个同时跑不会崩，但热键会有一方注册失败（静默）。
 
 
-## 已经准备好的东西（不用你手动做）
+## 已经准备好的东西（在这台机器上，不在仓库里）
+
+> ⚠️ 这一节描述的是**本机状态**，不是仓库状态。`packages/`、`Build/`、`EarTrumpet/obj/`、
+> `.workbuddy/` 都在 `.gitignore` 里（`**/packages/*` 等），`git ls-files` 查下来是 0 个文件 ——
+> 也就是说**新克隆一份仓库直接编译会失败**：得先把 NuGet 包还原到 `packages/`，或从本机拷过去。
 
 | 项目 | 位置 |
 |---|---|
-| NuGet 包（Bugsnag / Bugsnag.ConfigurationSection / GitVersionTask / Newtonsoft.Json / XamlAnimatedGif） | 仓库里的 `packages/`（老式 `packages.config` 布局，无需 nuget.exe 还原） |
+| NuGet 包（GitVersionTask / Newtonsoft.Json / XamlAnimatedGif） | 本机 `packages/`（老式 `packages.config` 布局，装着就不需要 nuget.exe 还原）。**不入库。** 目录里还躺着 `Bugsnag.2.2.0` 与 `Bugsnag.ConfigurationSection.2.2.0` 两个文件夹，是移除上报链路之前的残留 —— `packages.config` 与 csproj 都已不再引用，留着无害但也无用，可删 |
 | .NET Framework 4.6.2 参考程序集 | 优先用**官方**的 `%PF86%\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.6.2`（装了 4.6.2 Developer Pack 后就有）；只有在它缺失时才退回到 `%USERPROFILE%\.nuget\refasm\build\.NETFramework\v4.6.2`（从 NuGet 包凑的等效品，132 个 dll） |
 | MSBuild | 自动定位：先试 Visual Studio Build Tools 18 的固定路径，失败再用 `vswhere` |
 | `Windows.winmd` | 已给 `EarTrumpet/EarTrumpet.csproj` 补了 `UnionMetadata\10.0.26100.0\Windows.winmd` 的 HintPath（本机只有 SDK 26100，原项目写的两个路径都不存在） |
@@ -501,7 +524,8 @@ D:\Work\Agent\windows\Github\clone\EarTrumpet\build-release.bat
 脚本会先找 `al.exe`（.NET Framework SDK 工具里的程序集链接器，位于
 `%ProgramFiles(x86)%\Microsoft SDKs\Windows\v10.0A\bin\NETFX * Tools\`）：
 
-* **找到** → 完整构建，34 种语言的附属程序集都会生成。此时脚本会把 al.exe 所在目录
+* **找到** → 完整构建，csproj 声明的 **33** 份本地化资源都会参与编译，实际生成 **32 个**卫星程序集
+  （第 33 份 `no-NO` 不是有效区域名，编不出来 —— 见本文开头那条上游缺陷）。此时脚本会把 al.exe 所在目录
   **显式**传给 MSBuild（`TargetFrameworkSDKToolsDirectory` 与 `_ALExeToolPath`）—— 因为这台机器上
   运行时是 **4.8.1**，而 Dev Pack 装的是 **4.6.2** 的工具、注册表键还只写在 32 位视图里，
   与其赌 MSBuild 会自动往下找到 4.6.2，不如直接把路径给它；
@@ -533,6 +557,10 @@ D:\Work\Agent\windows\Github\clone\EarTrumpet\build-release.bat
 * 构建会按 git 历史算版本号并写回 `EarTrumpet.Package/Package.appxmanifest`（这是原项目的正常行为，
   想还原：`git checkout -- EarTrumpet.Package/Package.appxmanifest`）。
 * 用到的 `packages/`、`EarTrumpet/obj/`、`Build/` 都已在 `.gitignore` 里，不会污染 git 状态。
+* **`.workbuddy/tmp/` 不要清空。** 里面是本文多处引用的验证脚本（`detect-probe.py`、
+  `test-close-probe.py`、`grab-desktop.py`、`measure-osd.*`、`verify-*.py` 等），也就是
+  「占用检测双向验证」「浮层几何量取」「三种包全量校验」这些结论的**可复现手段**。
+  它们**不在 git 里**，删了就没了。只想清个别一次性脚本时，先确认本文没有引用它。
 
 ## 为什么会有降级这一手
 

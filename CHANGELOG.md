@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+
+## 2.3.0.140 – 2.3.0.147
+
+> 本分支的第一批改动，分三次发布（`build-2.3.0.140` / `build-2.3.0.144` / `build-2.3.0.147`）。
+> 三次之间只有增量修补，所以合并成一段记在这里。
+>
+> 版本号末位是"距上个 tag 的提交数"，由 GitVersion 从 git 历史推出 —— **所以每次交付都必须提交**，
+> 否则版本号不变、MSIX 升不上去。逐项的设计说明与坑点见 [docs/fork-changes.md](./docs/fork-changes.md)，
+> 构建链路的细节见 [BUILD-CSHARP.md](./BUILD-CSHARP.md)。
+
 - Added a setting to start EarTrumpet when signing in to Windows (uses the packaged startup task when installed as a package, and the registry Run key otherwise)
 - Added a setting to remember the volume of each Bluetooth device and restore it when that device reconnects
 - The Devices settings page now lists every device with a remembered volume, including devices that are not connected, and shows the remembered volume, what the device is at right now, whether it is connected, which Bluetooth profile it uses, and when it was last seen. Each entry also has a "forget this device" action that drops the record without touching the device itself (the volume is learned again the next time it changes)

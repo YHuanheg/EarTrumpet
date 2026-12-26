@@ -1,34 +1,35 @@
-# Contributing to EarTrumpet
-Thanks for your interest in contributing to EarTrumpet!
+# 反馈与参与
 
-You can contribute to EarTrumpet with issues and pull requests (PRs). Simply filing issues for problems you encounter is a great way to contribute. Contributing code via the below workflow is greatly appreciated.
+本仓库是 [File-New-Project/EarTrumpet](https://github.com/File-New-Project/EarTrumpet) 的一个
+**个人自编译分支**，相对上游多了一组改动（见 [README](./README.md) 的差异表）。所以反馈分两路走，
+别投错地方：
 
-## Copyright
+## 本分支引入的问题 → 提到本仓库
 
-EarTrumpet copyright is held by "Rafael Rivera, David Golden, David "Dave" Amenta, and Contributors".
+比如「记住蓝牙音量」「音量浮层」「便携模式」「安装器」这些**上游没有的功能**，或者升级到本分支后
+出现的问题 —— 请提到 **[本仓库的 Issues](https://github.com/YHuanheg/EarTrumpet/issues)**。
 
-## Contribution Workflow
+提交时尽量带上：
 
-Before contributing code, we require the following workflow:
+* 版本号 —— **看 exe 的 `ProductVersion`**，不是文件名也不是 `FileVersion`（为什么见
+  [BUILD-CSHARP.md](./BUILD-CSHARP.md) 的「版本号」）；
+* 安装形态（`setup.exe` / 便携版 / MSIX）—— 三种形态的设置落点不一样，直接影响排查；
+* 托盘右键 →「Troubleshoot」导出的那段文本（它是本机的，不含任何上报数据）。
 
-1. Create an issue for your work or reuse an existing issue on the topic, if there is one.
+## 上游本来就有的问题 → 提到上游
 
-2. Get agreement from the team that your proposed change is OK. (You can alternatively email the `team@eartrumpet.app`.)
+播放设备枚举、音频会话、托盘图标、快捷键这些**上游原有**部分若有问题，提到
+上游仓库更合适，那儿才有原始作者和维护者。
 
-3. Clearly state that you are going to take on the bug/enhancement work and we will assign the task to you.
+## 版权
 
-4. Create a fork of the repository on GitHub (if you don't already have one).
+EarTrumpet 的版权归 "Rafael Rivera, David Golden, David "Dave" Amenta, and Contributors" 所有。
+本分支以 MIT 协议发布，与上游一致；全部功劳属于上游项目及其贡献者。
 
-5. Create a branch from **dev** (`git checkout -b mybranch dev`).
+## 上游的贡献流程（本分支不采用）
 
-6. Name the branch so that it clearly communicates your intentions, such as issue-123 or feature-456.
+上游要求：先开 issue 或复用已有 issue → 取得团队同意 → 声明认领 → fork → 从 **dev** 分支切分支
+（分支名要能表达意图，如 `issue-123`）→ 在 `Debug` / `Release` / `VSDebug` 三种配置下都保持干净构建
+→ PR 打到 **dev** 分支（可以先提 `[WIP]`）。
 
-7. Build the repository with your changes. Make sure that the builds are clean in all configurations (i.e. `Debug`, `Release`, and `VSDebug`).
-
-8. Commit and push your changes to your fork.
-
-9. Create a pull request (PR) against our **dev** branch.
-
-    ℹ It is OK for your PR to include a large number of commits. We will squash them on merge.
-
-    ℹ It is also OK to create your PR as "[WIP]" before the implementation is done. This can be useful if you'd like to start the feedback process while you finish your implementation. State that this is the case in the initial PR comment.
+本分支是个人分支，不跟着这条流程走，也不通过 `team@eartrumpet.app` 收件。

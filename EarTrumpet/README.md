@@ -6,6 +6,25 @@ EarTrumpet uses the Windows Multimedia Device API to replace the system volume e
 
 The flyout is created at startup and held ready for display. The volume mixer and settings windows are single-instance and created on demand.
 
+## What this fork adds
+
+The rest of this file is upstream's technical documentation and applies to this fork too. This fork adds
+four pieces, listed here so they are not a surprise when reading the code:
+
+| Module | What it does |
+| --- | --- |
+| `DataModel/BluetoothVolumeMemory.cs` | Remembers each Bluetooth endpoint's volume by its GUID and writes it back on reconnect. It treats device add/remove in the device collection as the connect/disconnect signal, and debounces slider changes so a drag becomes a single write |
+| `LanguageFolderResourceManager.cs` | Loads satellite assemblies from `Language\<culture>\` instead of the top level of the app folder. The only place in the project that deviates from a .NET convention |
+| `UI/Views/VolumeOsdWindow.xaml` | A re-drawing of the Windows volume overlay, shown when a reconnecting Bluetooth device gets its remembered volume back. Windows does not let third-party apps raise the real one |
+| `DataModel/Storage/Internal/JsonFileSettingsBag.cs` | The `settings.json` backend behind portable mode (writes a `.tmp` first, then replaces) |
+
+Start-at-sign-in is handled by `Interop/Helpers/StartupHelper.cs` and `RunKeyStartupRegistration.cs` (the
+packaged startup task when installed as a package, the registry `Run` key otherwise), and the Bluetooth
+volume switch is `AppSettings.RememberBluetoothVolume`.
+
+The design notes and the traps found while building these live in [BUILD-CSHARP.md](../BUILD-CSHARP.md)
+and [docs/](../docs/).
+
 ## EarTrumpet.DataModel.AppInformation
 `AppInformationFactory` produces `IAppInfo` object from a process id (PID). Data (display name, icon location, background color, etc.) is uniquely extracted from desktop and modern apps. 
 
@@ -30,10 +49,23 @@ Represents an audio device and its associated apps.
 Represents an app with an open audio session.
 
 ## EarTrumpet.DataModel.Storage
-Settings are stored in a key/value store that is backed by Windows Storage or the registry, if the app is packaged or not respectively. `StorageFactory.GetSettings()` is used to retrieve and persist settings.
+Settings are stored in a key/value store. `StorageFactory.GetSettings()` retrieves and persists them, and
+picks one of **three** backends:
+
+| Backend | Picked when |
+| --- | --- |
+| `WindowsStorageSettingsBag` (`ApplicationData.LocalSettings`) | the app is packaged (MSIX) |
+| `JsonFileSettingsBag` (`settings.json` next to the exe) | unpackaged **and** `portable.txt` (or an existing `settings.json`) is present — this fork's portable mode |
+| `RegistrySettingsBag` (`HKCU\Software\EarTrumpet`) | unpackaged, otherwise |
+
+A namespace from `StorageFactory.GetSettings("Name")` is only a key prefix, so every backend stores the
+same flat `string -> string` map; non-string values are wrapped as XML by `Serializer`. The registry and
+packaged backends are **mutually invisible** — neither can read the other's settings.
 
 ### Windows Storage reliablity
-We have observed a high rate of failures (via telemetry) from the `Windows.Storage.ApplicationData.Current.LocalSettings.Values` API.
+We have observed a high rate of failures from the `Windows.Storage.ApplicationData.Current.LocalSettings.Values` API.
+(Upstream measured this via telemetry. This fork reports nothing at all, so the observation stays as
+upstream's — see [PRIVACY.md](../PRIVACY.md).)
 
 ## EarTrumpet.DataModel
 ### SystemSettings
@@ -52,20 +84,23 @@ Windows has the facility to set the persisted playback device on a per-applicati
 To provide good performance, audio metering is sampled on a background thread, and then dispatched on the foreground thread as a batch.
 
 ## EarTrumpet.Diagnosis
-### Bugsnag
-We use Bugsnag as our error reporting service. Secure (TLS) connections are made to notify.bugsnag.com at notification time.
+**This fork reports nothing.** Upstream sends crash reports to Bugsnag; here the client, its package
+references, its config section, the API key and the setting that gated them have all been removed.
+Everything below is local-only — see [PRIVACY.md](../PRIVACY.md).
 
 ### CircularBufferTraceListener
-Contains a small internal buffer of log messages that are only shown at the users' request.
+Contains a small internal in-memory buffer of log messages that are only shown at the users' request.
 
 ### ErrorReporter
-Encapsulates the Bugsnag connection and manages the metadata that is sent at notification time.
+Keeps that trace buffer and assembles the Troubleshoot text. It opens **no** network connection.
+(Upstream's version encapsulated the Bugsnag client.)
 
 ### LocalDataExporter
 Transforms an `IAudioDeviceManager` into a string for debug purposes at the users' request.
 
 ### SnapshotData
-Contains metadata dictionaries populated during crash notification or at the users' request.
+Contains metadata dictionaries populated at the users' request. (Upstream also populated them at crash
+notification time, which no longer exists here.)
 
 ## EarTrumpet.Extensibility
 Contains support for loading add-on assemblies.
@@ -210,7 +245,12 @@ EarTrumpet only targets x86. Some P/Invokes will need to be updated if targeting
 See [Compiling](../COMPILING.md) for more information.
 
 ### Prebuild script: prebuild.ps1
-Updates `AssemblyInfo.cs` (binary file version info) and the package `AppxManifest.xml` are kept in sync. `Version.txt` is the source of truth for the version.
+Writes the package version into `EarTrumpet.Package\Package.appxmanifest`, from the `ChannelVersion`
+MSBuild property (`$(GitVersion_MajorMinorPatch).$(GitVersion_CommitsSinceVersionSource)`).
+
+The version is **derived from git history by GitVersion** — there is no `Version.txt`, and the script no
+longer touches `AssemblyInfo.cs`. See [BUILD-CSHARP.md](../BUILD-CSHARP.md) for the whole chain, and for
+why release tags must not be named like version numbers.
 
 ## Debugging
 EarTrumpet can be debugged via the `EarTrumpet` project, or via the `EarTrumpet.Package` project, which is slower but enables debugging the packaged app.

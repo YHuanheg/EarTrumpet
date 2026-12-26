@@ -41,6 +41,26 @@ Windows SDK(提供 makeappx / signtool)。完整说明见 [BUILD-CSHARP.md](./BU
 版本号由 GitVersion 从 git 历史推出(末位是"距上个 tag 的提交数"),打包脚本会自动把它同步进 MSIX 清单 ——
 **所以每交付一版都要提交**,否则版本号不会变,而 MSIX 升级要求版本号递增。
 
+发布 Release 时的 tag 要用 `build-<版本>` 这种**不以版本号开头**的名字:用真实版本号形式的 tag 会让
+GitVersion 的提交计数归零,版本反而变小,下一个 MSIX 就装不上了。
+
+**本仓库没有 CI。** 上游那套 GitHub Actions / Azure Pipelines 已经移除(它们引用已删除的文件、
+往已移除的配置节注入密钥,其中两条还会覆写 README 并向 `master` 推送)。发布流程就是本地打包 +
+在 GitHub 上手动发 Release。
+
+## 文档
+
+| 想了解 | 看 |
+| --- | --- |
+| 编译、打包、三种安装形态、设置存在哪、便携模式、音量浮层、版本号从哪来、排查 | [BUILD-CSHARP.md](./BUILD-CSHARP.md) |
+| **本分支相对官方版到底改了什么**(全清单,可逐条在代码里核对) | [docs/fork-changes.md](./docs/fork-changes.md) |
+| 语言文件夹为什么在 `Language\` 里,以及改翻译的注意事项 | [docs/localization.md](./docs/localization.md) |
+| 安装包体积构成与可做的瘦身项(尚未实施) | [docs/size-reduction.md](./docs/size-reduction.md) |
+| 上游 EarTrumpet 的模块职责与架构(本分支沿用) | [EarTrumpet/README.md](./EarTrumpet/README.md) |
+| 收集了哪些数据(答案:没有) | [PRIVACY.md](./PRIVACY.md) |
+| 编译前置条件 / 反馈该提到哪 | [COMPILING.md](./COMPILING.md) / [CONTRIBUTING.md](./CONTRIBUTING.md) |
+| 各版本的改动记录 | [CHANGELOG.md](./CHANGELOG.md) |
+
 ## 许可与致谢
 
 MIT,与上游一致。全部功劳属于 [EarTrumpet 项目](https://github.com/File-New-Project/EarTrumpet)
