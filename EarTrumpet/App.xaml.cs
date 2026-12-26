@@ -45,9 +45,10 @@ namespace EarTrumpet
         private BluetoothVolumeMemory _bluetoothVolumeMemory;
         private VolumeOsdWindow _volumeOsd;
 
-        // How long the closed flyout stays cached before its window is released. Short enough that
-        // an idle process gets its memory back, long enough that repeated tray toggles reuse it.
-        private static readonly TimeSpan FlyoutIdleTimeout = TimeSpan.FromSeconds(30);
+        // How long the hidden flyout stays cached before its window is released. A one-second
+        // grace period keeps an immediate click from rebuilding the window, while the memory is
+        // still handed back almost as soon as the flyout returns to the tray.
+        private static readonly TimeSpan FlyoutIdleTimeout = TimeSpan.FromSeconds(1);
         private DispatcherTimer _flyoutIdleTimer;
 
         [DllImport("psapi.dll")]
@@ -165,7 +166,7 @@ namespace EarTrumpet
                 return;
             }
 
-            // 开启轻量模式：如果浮层已经常驻且处于隐藏状态，排进空闲队列，30 秒后释放。
+            // 开启轻量模式：如果浮层已经常驻且处于隐藏状态，排进空闲队列，空闲超时后释放。
             if (FlyoutWindow != null && _flyoutViewModel.State == FlyoutViewState.Hidden)
             {
                 _flyoutIdleTimer.Stop();

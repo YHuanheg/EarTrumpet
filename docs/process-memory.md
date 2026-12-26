@@ -7,7 +7,7 @@
 
 EarTrumpet 常驻内存的大头不是托管堆（空闲时只有约 2.5 MiB），而是**启动时就常驻的托盘浮层
 `FlyoutWindow`**：它带着完整的视觉树、窗口句柄、渲染表面与额外的 WPF 线程。把浮层窗口改为
-首次打开时才创建、并在关闭 30 秒后自动回收，同时在回收后修剪工作集，常驻态显著下降：
+首次打开时才创建、并在隐藏回托盘约 1 秒后自动回收（从视觉隐藏算起约 1.4 秒），同时在回收后修剪工作集，常驻态显著下降：
 
 | 指标（冷启动后空闲、尚未打开过浮层） | master 基线 | 优化后 | 变化 |
 | --- | ---: | ---: | ---: |
@@ -27,13 +27,13 @@ Working Set 为 92.1–93.2 MiB，Private Bytes 为 54.7–55.7 MiB。优化后�
 社区设置页新增复选框 **轻量模式**，说明文字为 **在托盘时释放界面内存**（英文资源：Lightweight mode /
 Release interface memory while in the tray）。配置键 `LightweightMode`，默认开启。
 
-- **开启（默认）**：即本文实测的行为——浮层窗口首次打开才创建；浮层隐藏 30 秒后关闭窗口、GC 并用
-  `EmptyWorkingSet` 修剪工作集。
+- **开启（默认）**：即本文实测的行为——浮层窗口首次打开才创建；浮层隐藏到托盘约 1 秒后（`FlyoutIdleTimeout`，
+  另加关闭过程的 300 ms 去抖；从视觉隐藏算起实测约 1.4 秒）关闭窗口、GC 并用 `EmptyWorkingSet` 修剪工作集。
 - **关闭**：恢复原先的常驻行为——启动时就创建 `FlyoutWindow` 并一直保留，首次打开约 0.47 秒，
   空闲占用回到约 92 MiB 工作集 / 55 MiB 私有字节。实测（`LightweightMode=false` 冷启动）：
   WS 92.82 MiB、PB 55.25 MiB、28 线程、808 句柄，首次打开 470 ms。
 - **运行中切换立即生效**：关闭时若浮层已被回收，会在下一次 UI 分发时重建并常驻；开启时若浮层已隐藏，
-  进入 30 秒空闲倒计时后回收并修剪。
+  进入约 1 秒空闲倒计时后回收并修剪（实测勾选后 2 秒内窗口已消失、WS 已降到约 5 MiB）。
 - 设置同时支持常规（注册表 / MSIX）与便携模式（`settings.json`）。
 
 ## 首次打开浮层后的行为（重要）
@@ -46,16 +46,16 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
 | --- | ---: | ---: | ---: | ---: |
 | 冷启动空闲（未打开过） | 约 50.5–51.3 MiB | 约 19 MiB | 14 | 471 |
 | 第一次打开并稳定后 | 约 92.3 MiB | 约 55.7 MiB | 30 | 约 830 |
-| 关闭后 30 秒内（窗口缓存中） | 约 92 MiB | 约 55 MiB | 29 | 约 825 |
-| 关闭 30 秒后（回收 + 修剪） | 约 3.7–5.2 MiB | 约 55 MiB | 22–25 | 约 795 |
+| 关闭后、回收前（约 1.4 秒内短暂缓存） | 约 92 MiB | 约 55–56 MiB | 29–30 | 约 800–830 |
+| 回收 + 修剪后（视觉隐藏后约 1.4 秒） | 约 3.9–5.1 MiB | 约 55.0–55.6 MiB | 29 | 约 798 |
 
 也就是说：
 
 - **启动后还没点过托盘** 时，占用约为原来的一半。
 - **用过一次浮层后**，提交内存（Private Bytes）与改造前基本相当（约 55 MiB）；WPF 的托管对象与窗口
   已释放一部分（线程、句柄下降，托管存活对象减少），但原生缓存不随窗口关闭而释放。
-- **闲置 30 秒后**，工作集被修剪到几 MiB（页面按需换出，属于真实的可回收物理内存占用），
-  但提交值仍保留；页面会在下次使用时缺页调回，所以重开依然很快。
+- **隐藏到托盘约 1.4 秒后**，工作集被修剪到几 MiB（页面按需换出，属于真实的可回收物理内存占用），
+  但提交值仍保留；页面会在下次使用时缺页调回，实测回收后再次打开从托盘消息到浮层可见且未 cloak 约 159 ms。
 
 ## 打开延迟（代价）
 
@@ -65,12 +65,12 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
 | --- | ---: | ---: |
 | 启动后第一次打开 | 497 ms | 2350 ms |
 | 紧接着第二次打开（窗口已缓存） | 468 ms | 460 ms |
-| 回收并修剪后再次打开 | — | 约 460 ms（运行时已预热，重建很快） |
+| 回收并修剪后再次打开（单条托盘消息计时） | — | 约 160 ms（运行时已预热，重建很快） |
 
 关闭「轻量模式」后行为与 master 基线一致：启动即常驻浮层，首次打开实测 470 ms；代价是失去冷启动空闲收益。
 
-预算：只有**冷启动后的第一次打开**多花约 1.85 秒（一次性 WPF 初始化 + 窗口实例化）；之后与原来同量级。
-如果无法接受这一次性延迟，可以调小 `FlyoutIdleTimeout` 之外的策略，或恢复启动时预创建（等于放弃冷启动空闲收益）。
+预算：只有**冷启动后的第一次打开**多花约 1.85 秒（一次性 WPF 初始化 + 窗口实例化）；之后单次打开约 0.2 秒起，
+与原来同量级。如果无法接受这一次性延迟，可在设置中关闭「轻量模式」，恢复启动时预创建（等于放弃冷启动空闲收益）。
 
 ## 改动清单
 
@@ -80,9 +80,10 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
   - `ContinueStartup` 不再 `new FlyoutWindow(...).Initialize()`，只创建轻量 `FlyoutViewModel`。
   - 托盘左键与浮层热键改为调用 `OpenFlyout(InputType)`，首次调用时创建并初始化窗口。
     托盘滚轮判定把 `FlyoutViewState.NotLoaded` 与 `Hidden` 同等视为「已关闭」，保证窗口尚未创建时滚轮仍可调音量。
-  - `_flyoutIdleTimer`（`DispatcherTimer`，30 秒）：浮层完全 `Hidden` 时启动倒计时，任一非 Hidden 状态取消。
+  - `_flyoutIdleTimer`（`DispatcherTimer`，`FlyoutIdleTimeout = 1 秒`）：浮层完全 `Hidden` 时启动倒计时，任一非 Hidden 状态取消。
     到点后 `DisposeForIdle()` 真正关闭窗口并置空 `FlyoutWindow`，随后 `GC.Collect` + `WaitForPendingFinalizers`
-    + `EmptyWorkingSet`（`psapi.dll`）把工作集还给系统。
+    + `EmptyWorkingSet`（`psapi.dll`）把工作集还给系统。视觉隐藏后先经过关闭流程的 300 ms 去抖才进入 `Hidden`，
+    所以从视觉隐藏到实际回收约 1.4 秒（实测 1.36–1.40 秒）。
   - `ShutdownMode = ShutdownMode.OnExplicitShutdown`：否则关闭最后一个窗口（被回收的浮层）会触发 WPF
     默认的「最后窗口关闭即退出」。应用退出仍由托盘菜单的 `Shutdown()` 显式触发（代码未变）。
 - `EarTrumpet/UI/Views/FlyoutWindow.xaml.cs`
@@ -130,7 +131,7 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
 - 功能冒烟（自动化，使用临时可移植目录，不写用户注册表/配置）：
   - 启动后确认没有浮层窗口；发送与 Shell 相同的托盘回调消息后，窗口出现且 `IsWindowCloaked = 0`；
   - 再次点击关闭（可见性 false）、重新打开（可见）、再关闭（可见性 false）均正常；
-  - 关闭 30 秒后窗口被销毁，期间进程保持存活；再点击可重新创建并正常显示。ClrMD 扫描显示回收后
+  - 关闭后约 1.4 秒窗口被销毁，期间进程保持存活；再点击可重新创建并正常显示。ClrMD 扫描显示回收后
     `HwndSource` 计数归零（8 → 0），托管对象从约 9.7 万降到约 4.1 万（冷启动约 0.84 万）；仍有部分 WPF
     模板/类型缓存对象留存，托管存活堆比冷启动多约 1 MiB，与提交内存仍保留的事实一致；
   - 托盘右键菜单 → 「设置」通过 UI Automation 调用后，标题为「设置」的窗口出现，进程存活，无异常退出。
@@ -139,11 +140,20 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
   - 设置 → 通用 → 社区设置：找到复选框「轻量模式」、状态 On，说明文字「在托盘时释放界面内存」存在；
   - 取消勾选：`settings.json` 写入 `LightweightMode=false`，进程立即创建并常驻浮层窗口（进程存活，
     打开着的设置窗口也在内存里，此时 WS 约 107 MiB / PB 约 65 MiB）；
-  - 重新勾选：`settings.json` 写入 `LightweightMode=true`，约 30 秒后浮层窗口消失，WS 回落到约 6.8 MiB，
+  - 重新勾选：`settings.json` 写入 `LightweightMode=true`，2 秒内浮层窗口已消失、WS 回落到约 5 MiB（约 1 秒空闲定时器 + 关闭去抖），
     进程仍存活；
   - 以 `LightweightMode=false` 冷启动：起始即存在隐藏的浮层窗口，空闲 WS 92.82 MiB / PB 55.25 MiB / 28 线程，
     首次打开 470 ms（原常驻行为）。
   - 本地化：`verify-localization.ps1 -AppDirectory Build\Release -RequireRelocated` 通过（32/32 语言，32 种与英文不同）。
+- 快速回收定时（`.workbuddy/measure-quick-reclaim.ps1`，无调试探针的干净构建，单条托盘回调触发，默认轻量模式）：
+  - 关闭 #1：视觉隐藏 4 ms；窗口销毁 + 工作集修剪 1402 ms（视觉隐藏→销毁约 1398 ms）；回收后 +150 ms：
+    WS 5.05 MiB、PB 55.01 MiB、29 线程、798 句柄；
+  - 回收后立即重开：从托盘消息到可见且未 cloak 159 ms；稳定后 WS 33.71 MiB、PB 55.59 MiB、30 线程（页面按需调回）；
+  - 关闭 #2：视觉隐藏 29 ms；销毁 1361 ms（视觉隐藏→销毁约 1332 ms）；回收后 +150 ms：WS 3.86 MiB、PB 55.58 MiB、29 线程、798 句柄；
+  - 冷启动空闲仍为 WS 50.42 MiB / PB 18.91 MiB / 14 线程 / 471 句柄；首次冷打开 2490 ms；
+  - 对比：修改前 `FlyoutIdleTimeout = 30 秒`，窗口在视觉隐藏后约 30 秒才销毁、工作集才回落；现在缩短到约 1.4 秒。
+- 关闭轻量模式（`LightweightMode=false`）复测：空闲 WS 92.25 MiB / PB 54.49 MiB / 28 线程，首次打开 502 ms，
+  关闭后 2 秒窗口仍保留（不回收），说明缩短超时没有影响非轻量模式。
 - 未能自动化、建议发布前人工过一遍的项目：蓝牙设备真实重连时的 OSD、实际键盘热键触发（代码路径同为
   `OpenFlyout(InputType.Keyboard)`）、反复切换系统深浅色主题后的主题刷新效果。
 
@@ -154,6 +164,7 @@ WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，*
 cmd /c build-release.bat
 powershell -NoProfile -ExecutionPolicy Bypass -File .workbuddy\measure-eartrumpet-memory.ps1 -ExeDir Build\Release -WarmupSeconds 10 -Samples 3
 powershell -NoProfile -ExecutionPolicy Bypass -File .workbuddy\verify-flyout-idle.ps1 -ExeDir Build\Release -WarmupSeconds 10 -EvictTimeoutSeconds 45
+powershell -NoProfile -ExecutionPolicy Bypass -File .workbuddy\measure-quick-reclaim.ps1
 ```
 
 （脚本位于被 `.gitignore` 忽略的 `.workbuddy/`，仅作本机复测用；关键数值与步骤已记录在本文件。）
