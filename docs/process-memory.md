@@ -1,0 +1,125 @@
+# 进程内存优化记录
+
+> 分支：`perf/reduce-process-memory`（从 `master` e6f307c6 切出）。日期：2026-12-26。
+> 所有数字均为本机 x86 Release 构建的实测值；内存随系统状态有小幅波动，表中给出量级与典型值。
+
+## 结论
+
+EarTrumpet 常驻内存的大头不是托管堆（空闲时只有约 2.5 MiB），而是**启动时就常驻的托盘浮层
+`FlyoutWindow`**：它带着完整的视觉树、窗口句柄、渲染表面与额外的 WPF 线程。把浮层窗口改为
+首次打开时才创建、并在关闭 30 秒后自动回收，同时在回收后修剪工作集，常驻态显著下降：
+
+| 指标（冷启动后空闲、尚未打开过浮层） | master 基线 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 工作集 Working Set | 92.1 MiB | 51.3 MiB | −44% |
+| 专用工作集 Private Working Set（任务管理器「内存」） | 27.7 MiB | 11.0 MiB | −60% |
+| 私有字节 Private Bytes（提交） | 54.7 MiB | 19.7 MiB | −64% |
+| 托管堆（CLR 计数器） | 2.7 MiB | 1.3 MiB | −52% |
+| 线程数 | 28 | 14 | −50% |
+| 句柄数 | 808 | 471 | −42% |
+
+基线数据来自同一构建脚本（`build-release.bat`，Release x86）重建的 master 版本；两次基线运行
+Working Set 为 92.1–93.2 MiB，Private Bytes 为 54.7–55.7 MiB。优化后冷启动空闲为 50.5–51.3 MiB /
+18.9–19.7 MiB。
+
+## 首次打开浮层后的行为（重要）
+
+WPF 运行时与原生缓存在第一次真正打开浮层后就常驻下来，**关闭窗口不会把这部分提交还给系统**。
+因此优化分成两段收益：
+
+| 阶段 | 工作集 | 私有字节 | 线程 | 句柄 |
+| --- | ---: | ---: | ---: | ---: |
+| 冷启动空闲（未打开过） | 约 50.5–51.3 MiB | 约 19 MiB | 14 | 471 |
+| 第一次打开并稳定后 | 约 92.3 MiB | 约 55.7 MiB | 30 | 约 830 |
+| 关闭后 30 秒内（窗口缓存中） | 约 92 MiB | 约 55 MiB | 29 | 约 825 |
+| 关闭 30 秒后（回收 + 修剪） | 约 3.7–5.2 MiB | 约 55 MiB | 22–25 | 约 795 |
+
+也就是说：
+
+- **启动后还没点过托盘** 时，占用约为原来的一半。
+- **用过一次浮层后**，提交内存（Private Bytes）与改造前基本相当（约 55 MiB）；WPF 的托管对象与窗口
+  已释放一部分（线程、句柄下降，托管存活对象减少），但原生缓存不随窗口关闭而释放。
+- **闲置 30 秒后**，工作集被修剪到几 MiB（页面按需换出，属于真实的可回收物理内存占用），
+  但提交值仍保留；页面会在下次使用时缺页调回，所以重开依然很快。
+
+## 打开延迟（代价）
+
+用同一脚本从第一条托盘回调消息计时到浮层可见且未被 cloak：
+
+| 场景 | master 基线 | 优化后 |
+| --- | ---: | ---: |
+| 启动后第一次打开 | 497 ms | 2350 ms |
+| 紧接着第二次打开（窗口已缓存） | 468 ms | 460 ms |
+| 回收并修剪后再次打开 | — | 约 460 ms（运行时已预热，重建很快） |
+
+预算：只有**冷启动后的第一次打开**多花约 1.85 秒（一次性 WPF 初始化 + 窗口实例化）；之后与原来同量级。
+如果无法接受这一次性延迟，可以调小 `FlyoutIdleTimeout` 之外的策略，或恢复启动时预创建（等于放弃冷启动空闲收益）。
+
+## 改动清单
+
+### 1. 浮层窗口按需创建、空闲回收（主要收益）
+
+- `EarTrumpet/App.xaml.cs`
+  - `ContinueStartup` 不再 `new FlyoutWindow(...).Initialize()`，只创建轻量 `FlyoutViewModel`。
+  - 托盘左键与浮层热键改为调用 `OpenFlyout(InputType)`，首次调用时创建并初始化窗口。
+    托盘滚轮判定把 `FlyoutViewState.NotLoaded` 与 `Hidden` 同等视为「已关闭」，保证窗口尚未创建时滚轮仍可调音量。
+  - `_flyoutIdleTimer`（`DispatcherTimer`，30 秒）：浮层完全 `Hidden` 时启动倒计时，任一非 Hidden 状态取消。
+    到点后 `DisposeForIdle()` 真正关闭窗口并置空 `FlyoutWindow`，随后 `GC.Collect` + `WaitForPendingFinalizers`
+    + `EmptyWorkingSet`（`psapi.dll`）把工作集还给系统。
+  - `ShutdownMode = ShutdownMode.OnExplicitShutdown`：否则关闭最后一个窗口（被回收的浮层）会触发 WPF
+    默认的「最后窗口关闭即退出」。应用退出仍由托盘菜单的 `Shutdown()` 显式触发（代码未变）。
+- `EarTrumpet/UI/Views/FlyoutWindow.xaml.cs`
+  - `Initialize()` 在视图模型已是 `Hidden`（回收后重建）时不再重复 `ChangeState(Hidden)`。
+  - 主题变更处理器改为命名方法 `OnThemeChanged`，可退订；新增 `DisposeForIdle()` 退订视图模型事件与主题事件后
+    `Close()`。
+- `EarTrumpet/UI/ViewModels/FlyoutViewModel.cs`、`IFlyoutViewModel.cs`
+  - 接口增加 `IsDisposing`。程序主动回收窗口时 `OnClosing` 不再 `e.Cancel = true`（用户/系统关闭仍走原来的
+    隐藏逻辑）。
+
+### 2. 音量浮层（OSD）按需创建
+
+- `App.xaml.cs`：不再在启动时 `new VolumeOsdWindow()`；第一次真正有设备恢复记忆音量时才在 UI 线程创建。
+- `--volume-osd-preview` 路径不受影响（本来就自行创建窗口）。
+
+### 3. 主题绑定不再强引用已关闭窗口
+
+这几处原本会让**每次打开设置/混音器等窗口后的元素无法回收**，也会在反复关闭重建时累积订阅：
+
+- `EarTrumpet/UI/Themes/Brush.cs`：附加属性表从 `Dictionary<DependencyObject, ThemeBindingInfo<...>>` 改为
+  `ConditionalWeakTable` 弱键（.NET Framework 的弱表不可枚举，另维护 `List<WeakReference<ThemeBindingInfo>>`
+  用于主题刷新，每 128 次新增清理一次死亡项）。原实现对每个元素订阅 `Manager.Current.ThemeChanged`，
+  现改为单一应用级订阅统一 `Refresh()` 所有存活绑定。
+- `EarTrumpet/UI/Themes/ThemeBindingInfo.cs`：去掉每实例事件订阅；新增 `Refresh()` 供 `Brush` 调用。
+- `EarTrumpet/UI/Themes/AcrylicBrush.cs`：`ThemeChanged` 的匿名订阅在窗口关闭时退订并停止计时器（原来无法取消）。
+
+## 验证记录
+
+- 构建：`cmd /c build-release.bat` 成功（MSBuild x86 Release，含 32 个语言卫星归集）。
+- 内存：`.workbuddy/measure-eartrumpet-memory.ps1`（CLR/.NET 计数器 + 进程计数）与
+  `.workbuddy/verify-flyout-idle.ps1`（托盘回调冒烟 + 内存采样）；对比基线是同一提交 `e6f307c6` 在独立
+  worktree 中构建的 exe。
+- 功能冒烟（自动化，使用临时可移植目录，不写用户注册表/配置）：
+  - 启动后确认没有浮层窗口；发送与 Shell 相同的托盘回调消息后，窗口出现且 `IsWindowCloaked = 0`；
+  - 再次点击关闭（可见性 false）、重新打开（可见）、再关闭（可见性 false）均正常；
+  - 关闭 30 秒后窗口被销毁，期间进程保持存活；再点击可重新创建并正常显示。ClrMD 扫描显示回收后
+    `HwndSource` 计数归零（8 → 0），托管对象从约 9.7 万降到约 4.1 万（冷启动约 0.84 万）；仍有部分 WPF
+    模板/类型缓存对象留存，托管存活堆比冷启动多约 1 MiB，与提交内存仍保留的事实一致；
+  - 托盘右键菜单 → 「设置」通过 UI Automation 调用后，标题为「设置」的窗口出现，进程存活，无异常退出。
+- 未能自动化、建议发布前人工过一遍的项目：蓝牙设备真实重连时的 OSD、实际键盘热键触发（代码路径同为
+  `OpenFlyout(InputType.Keyboard)`）、反复切换系统深浅色主题后的主题刷新效果。
+
+## 复测方法
+
+```powershell
+cmd /c build-release.bat
+powershell -NoProfile -ExecutionPolicy Bypass -File .workbuddy\measure-eartrumpet-memory.ps1 -ExeDir Build\Release -WarmupSeconds 10 -Samples 3
+powershell -NoProfile -ExecutionPolicy Bypass -File .workbuddy\verify-flyout-idle.ps1 -ExeDir Build\Release -WarmupSeconds 10 -EvictTimeoutSeconds 45
+```
+
+（脚本位于被 `.gitignore` 忽略的 `.workbuddy/`，仅作本机复测用；关键数值与步骤已记录在本文件。）
+
+## 后续可做（本次未做）
+
+- 想把「用过浮层之后」的约 55 MiB 提交也降下来，需要像 SmartPodVolume 那样把常驻托盘/音频监听改为原生进程，
+  或把 WPF 浮层放到独立可按需退出的进程；仅靠关窗口改变不了 WPF 的原生缓存留存。
+- 也可评估对托管堆的 LOH 紧缩或调整 GC 延迟模式，但空闲托管堆只有约 1–3 MiB，收益上限很小。

@@ -1,4 +1,4 @@
-﻿using EarTrumpet.UI.Helpers;
+using EarTrumpet.UI.Helpers;
 using System;
 
 namespace EarTrumpet.UI.ViewModels
@@ -7,6 +7,7 @@ namespace EarTrumpet.UI.ViewModels
     {
         FlyoutViewState State { get; }
         bool IsExpandingOrCollapsing { get; }
+        bool IsDisposing { get; set; }
 
         event EventHandler<object> StateChanged;
         event EventHandler<object> WindowSizeInvalidated;
