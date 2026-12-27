@@ -35,10 +35,16 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Give GitVersion a branch name on tag and PR builds
+      - name: Normalize ref for GitVersion (tag and PR builds)
         if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/')
         shell: pwsh
-        run: git checkout -B master
+        run: |
+          git checkout -B master
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            # GitVersion treats a tag on HEAD as a prerelease label; drop the local tag copy so a
+            # build-* tag computes the same master version as a normal branch build.
+            git tag -d $env:GITHUB_REF_NAME
+          }
 
       - name: Set up NuGet
         uses: NuGet/setup-nuget@v4
