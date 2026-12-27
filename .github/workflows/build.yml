@@ -113,8 +113,19 @@ jobs:
           }
 
       - name: Build (x86 Release)
-        shell: cmd
-        run: call build-release.bat
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -or $env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            # GitVersionTask reads the Actions build-agent environment (GITHUB_REF etc).
+            # Present tag/PR builds as master so they compute the normal ci.<n> version instead
+            # of a 'tags-build-…' prerelease label.
+            $env:GITHUB_REF = 'refs/heads/master'
+            $env:GITHUB_REF_NAME = 'master'
+            $env:GITHUB_HEAD_REF = ''
+            $env:GITHUB_BASE_REF = ''
+          }
+          & cmd.exe /c build-release.bat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Read package version
         id: version

@@ -18,8 +18,10 @@
 1. `actions/checkout`：`fetch-depth: 0` 且取回 tags，GitVersionTask 需要完整历史计算版本号。
 2. 在 tag / PR 构建中先执行 `git checkout -B master`：checkout 出来的 HEAD 是 detached，
    GitVersion 需要分支名才能按 master 的规则产出正常版本号。tag 构建还会在本地删除该 tag 引用
-   （`git tag -d $GITHUB_REF_NAME`），否则 GitVersion 会把 `build-*` tag 当成 prerelease 标签，
-   算出 `2.3.0-tags-build-…` 并把包名版本解析成 `2.3.0.0` 之类的错误值。
+   （`git tag -d $GITHUB_REF_NAME`）。此外 GitVersionTask 的 GitHubActions 代理会读取
+   `GITHUB_REF` 等环境变量，光改本地分支还不够——Build 步骤只在子进程里把 `GITHUB_REF` 临时设为
+   `refs/heads/master`（PR 同时清空 `GITHUB_HEAD_REF`），否则 tag 构建会算出 `2.3.0-tags-build-…`
+   并把包名版本解析成 `2.3.0.0` 之类的错误值。这个覆盖不会影响 runner 自身环境。
 3. `NuGet/setup-nuget` 然后 `nuget restore EarTrumpet\packages.config -PackagesDirectory packages`
    （新克隆的 `packages/` 不入库，必须先还原）。
 4. 确保 `.NET Framework 4.6.2` 的 `al.exe` 和引用程序集存在；缺失时用 `choco install netfx-4.6.2-devpack` 安装。
