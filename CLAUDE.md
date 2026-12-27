@@ -67,10 +67,10 @@ git push                                      # 推 fork（push URL 已配好）
 
 用 `gh` 时必须显式带 `--repo YHuanheg/EarTrumpet` —— 不要让 `gh` 自己猜仓库。
 
-**本仓库没有 CI。** 上游的 `.github/workflows/*` 与 `.azure-pipelines.yml` 已移除：它们引用已删除的
-`Package.StoreAssociation.xml`、往已删除的 `bugsnag` 配置节注入 secret、写死上游发布者身份，
-而且 `translators.yml` / `sponsors.yml` 会覆写 README 并向 master 推送。发布流程就是**本地打包 +
-在 GitHub 上手动发 Release**，不要指望 CI 会构建。
+**CI 是 `.github/workflows/build.yml`（name: Build）。** 上游的 `translators.yml` / `sponsors.yml`
+等会覆写 README／向 master 推送的工作流不要恢复。push `master` / PR 触发 x86 Release 编译、打包
+并上传 workflow artifact；push `build-<版本>` tag 会创建或更新 GitHub Release 并上传四个产物。
+详见 [docs/ci.md](./docs/ci.md)。release tag 仍必须用 `build-<版本>`，不要用版本号形状。
 
 ## 脚本编码约束（踩过，会再踩）
 
@@ -91,6 +91,7 @@ git push                                      # 推 fork（push URL 已配好）
 | 本分支相对上游到底改了什么 | [docs/fork-changes.md](./docs/fork-changes.md) |
 | `Language\` 布局与资源加载是怎么接管过来的 | [docs/localization.md](./docs/localization.md) |
 | 安装包体积构成与尚未实施的瘦身候选 | [docs/size-reduction.md](./docs/size-reduction.md) |
+| GitHub Actions 构建/发布流程与签名 Secrets | [docs/ci.md](./docs/ci.md) |
 | 收集了哪些数据（答案：没有） | [PRIVACY.md](./PRIVACY.md) |
 | 编译前置条件 | [COMPILING.md](./COMPILING.md) |
 | 反馈该提到哪 | [CONTRIBUTING.md](./CONTRIBUTING.md) |

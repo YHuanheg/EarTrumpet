@@ -73,7 +73,9 @@
   Discussions 的两条跳转
 * 上游的 `.github/workflows/*` 与 `.azure-pipelines.yml` 已移除：它们引用已删除的
   `Package.StoreAssociation.xml`、往已删除的 `bugsnag` 配置节注入 secret、写死上游发布者身份，
-  且 `translators.yml` / `sponsors.yml` 会覆写 README 并向 master 推送。**本仓库没有 CI**
+  且 `translators.yml` / `sponsors.yml` 会覆写 README 并向 master 推送。现由本分支自己的
+  `.github/workflows/build.yml` 负责 CI：push master/PR 构建并上传 artifact，推送 `build-*` tag
+  自动发布 GitHub Release（见 [ci.md](./ci.md)）
 * 补上 zh-CN 缺失的 2 条翻译：`CommunitySettingsPageText`（社区设置）、
   `UseLogarithmicVolume`（使用对数音量刻度）
 
